@@ -55,19 +55,36 @@ final class CraftyDevice {
     func reconnect() { transport.reconnect() }
     func disconnect() { transport.disconnect() }
 
+    /// Forgets the remembered device and starts scanning for any Crafty.
+    func searchNewDevice() {
+        transport.forgetDevice()
+        deviceName = nil
+        transport.start()
+    }
+
     // MARK: Commands
 
     func setHeater(_ on: Bool) {
         send(on ? .heaterOn : .heaterOff)
     }
 
-    func setTargetTemperature(_ celsius: Int) {
+    @ObservationIgnored private var targetDebounce: Task<Void, Never>?
+
+    /// Updates the displayed target immediately; the write is debounced so rapid taps/drags
+    /// produce one write sequence.
+    func setTargetTemperature(_ celsius: Int, debounce: Duration = .milliseconds(300)) {
+        guard isConnected else { lastError = TransportError.notConnected.localizedDescription; return }
         let clamped = CraftyProtocol.clampTarget(celsius)
         targetTemperature = clamped  // optimistic
-        if let boost = boostOffset, let adjusted = CraftyProtocol.clampBoost(boost, target: clamped) {
-            boostOffset = adjusted
+        targetDebounce?.cancel()
+        targetDebounce = Task { [weak self] in
+            try? await Task.sleep(for: debounce)
+            guard let self, !Task.isCancelled else { return }
+            if let boost = self.boostOffset, let adjusted = CraftyProtocol.clampBoost(boost, target: clamped) {
+                self.boostOffset = adjusted
+            }
+            self.send(.setTarget(clamped, currentBoost: self.boostOffset))
         }
-        send(.setTarget(clamped, currentBoost: boostOffset))
     }
 
     func adjustTarget(by delta: Int) {

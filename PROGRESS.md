@@ -7,7 +7,7 @@ Repo: https://github.com/B2Keks/crafty-remote (öffentlich)
 | # | Stand | Hinweis |
 |---|---|---|
 | M0 | ✅ fertig | Repo, `project.yml`, leere App, CI, `.ipa`-Artefakt |
-| M1 | offen | |
+| M1 | ✅ fertig | `CraftyProtocol` + 21 Unit-Tests, BLE-Manager, Ist-/Zieltemperatur, Akku, Heizung an/aus |
 | M2 | offen | |
 | M3 | offen | |
 | M4 | offen | |

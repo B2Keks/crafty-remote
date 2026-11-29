@@ -10,6 +10,8 @@ enum ConnectionState: Equatable, Sendable {
     case connecting
     case connected
     case disconnected
+    /// Still searching in the background, but nothing found for a while.
+    case notFound
 }
 
 enum TransportEvent {
@@ -45,6 +47,8 @@ protocol CraftyTransport: AnyObject {
     func start()
     func reconnect()
     func disconnect()
+    /// Drops the remembered peripheral so the next start scans for any Crafty.
+    func forgetDevice()
     func read(_ characteristic: CraftyCharacteristic) async throws -> Data
     /// Implementations must reject characteristics where `isWritable == false`.
     func write(_ write: CraftyWrite) async throws

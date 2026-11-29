@@ -13,6 +13,18 @@ final class CraftyBLEManager: NSObject, CraftyTransport {
     private var pendingServices = 0
     private var wantsConnection = false
 
+    private static let savedPeripheralKey = "lastPeripheralID"
+    private static let backoff: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+    private static let notFoundAfter: Duration = .seconds(15)
+    private var reconnectAttempt = 0
+    private var reconnectTask: Task<Void, Never>?
+    private var notFoundTask: Task<Void, Never>?
+
+    private var savedPeripheralID: UUID? {
+        get { UserDefaults.standard.string(forKey: Self.savedPeripheralKey).flatMap(UUID.init(uuidString:)) }
+        set { UserDefaults.standard.set(newValue?.uuidString, forKey: Self.savedPeripheralKey) }
+    }
+
     private struct Waiter<T> {
         let id: UUID
         let continuation: CheckedContinuation<T, Error>
@@ -37,13 +49,24 @@ final class CraftyBLEManager: NSObject, CraftyTransport {
 
     func reconnect() {
         wantsConnection = true
+        reconnectTask?.cancel()
+        reconnectAttempt = 0
         beginConnecting()
     }
 
     func disconnect() {
         wantsConnection = false
+        reconnectTask?.cancel()
+        notFoundTask?.cancel()
         central?.stopScan()
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
+    }
+
+    func forgetDevice() {
+        disconnect()
+        savedPeripheralID = nil
+        peripheral = nil
+        state = .idle
     }
 
     func read(_ characteristic: CraftyCharacteristic) async throws -> Data {
@@ -123,15 +146,42 @@ final class CraftyBLEManager: NSObject, CraftyTransport {
     private func beginConnecting() {
         guard let central, wantsConnection else { return }
         guard central.state == .poweredOn else { updateStateFromCentral(); return }
-        if let peripheral, peripheral.state == .connected || peripheral.state == .connecting { return }
+        if peripheral?.state == .connected { return }
+        reconnectTask?.cancel()
 
+        if peripheral == nil, let id = savedPeripheralID {
+            peripheral = central.retrievePeripherals(withIdentifiers: [id]).first
+        }
         if let peripheral {
+            // Known device: iOS keeps this connect request pending until the device is in range.
             state = .connecting
             central.connect(peripheral)
-            return
+        } else {
+            state = .scanning
+            central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         }
-        state = .scanning
-        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        armNotFoundTimer()
+    }
+
+    /// Scanning/pending connect continues; the UI just switches to the "not found" hint.
+    private func armNotFoundTimer() {
+        notFoundTask?.cancel()
+        notFoundTask = Task { [weak self] in
+            try? await Task.sleep(for: CraftyBLEManager.notFoundAfter)
+            guard let self, !Task.isCancelled else { return }
+            if self.state == .scanning || self.state == .connecting { self.state = .notFound }
+        }
+    }
+
+    private func scheduleReconnect() {
+        let delay = Self.backoff[min(reconnectAttempt, Self.backoff.count - 1)]
+        reconnectAttempt += 1
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.beginConnecting()
+        }
     }
 
     private func updateStateFromCentral() {
@@ -159,6 +209,7 @@ final class CraftyBLEManager: NSObject, CraftyTransport {
     fileprivate func handleDiscovered(_ p: CBPeripheral, advertisedName: String?) {
         let name = (advertisedName ?? p.name ?? "").uppercased()
         guard name.hasPrefix(CraftyProtocol.deviceNamePrefix), let central else { return }
+        if let peripheral, peripheral.identifier != p.identifier { return }
         central.stopScan()
         peripheral = p
         state = .connecting
@@ -166,16 +217,25 @@ final class CraftyBLEManager: NSObject, CraftyTransport {
     }
 
     fileprivate func handleConnected(_ p: CBPeripheral) {
+        guard p.identifier == peripheral?.identifier else { return }
+        notFoundTask?.cancel()
+        reconnectTask?.cancel()
+        reconnectAttempt = 0
+        savedPeripheralID = p.identifier
         characteristics.removeAll()
         p.delegate = self
         if let name = p.name { onEvent?(.deviceName(name)) }
         p.discoverServices(nil)
     }
 
-    fileprivate func handleDisconnected() {
+    fileprivate func handleDisconnected(_ p: CBPeripheral) {
+        // Ignore late callbacks for a peripheral we already dropped (e.g. after "forget device").
+        guard p.identifier == peripheral?.identifier else { return }
         failAllWaiters()
         characteristics.removeAll()
+        notFoundTask?.cancel()
         state = .disconnected
+        if wantsConnection { scheduleReconnect() }
     }
 
     // MARK: Discovery
@@ -249,11 +309,11 @@ extension CraftyBLEManager: CBCentralManagerDelegate {
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        MainActor.assumeIsolated { self.handleDisconnected() }
+        MainActor.assumeIsolated { self.handleDisconnected(peripheral) }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        MainActor.assumeIsolated { self.handleDisconnected() }
+        MainActor.assumeIsolated { self.handleDisconnected(peripheral) }
     }
 }
 

@@ -55,6 +55,8 @@ final class MockCraftyDevice: CraftyTransport {
         onEvent?(.state(.disconnected))
     }
 
+    func forgetDevice() { disconnect() }
+
     func read(_ characteristic: CraftyCharacteristic) async throws -> Data {
         guard connected else { throw TransportError.notConnected }
         guard let data = registers[characteristic] else { throw TransportError.characteristicMissing(characteristic) }
