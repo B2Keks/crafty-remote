@@ -62,6 +62,11 @@ struct HomeView: View {
 
         stepper
 
+        PresetChips(currentTarget: device.targetTemperature) { preset in
+            device.setTargetTemperature(preset.temperature, debounce: .zero)
+        }
+        .disabled(device.targetTemperature == nil)
+
         Spacer(minLength: 0)
 
         heatButton
@@ -157,5 +162,5 @@ struct Banner: View {
 #Preview {
     let device = CraftyDevice(transport: MockCraftyDevice(heating: true, current: 120))
     device.start()
-    return HomeView().environment(device)
+    return HomeView().environment(device).environment(AppSettings())
 }

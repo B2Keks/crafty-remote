@@ -19,11 +19,28 @@ struct SettingsView: View {
             boostSection.disabled(!device.isConnected)
             deviceSection.disabled(!device.isConnected)
             findSection.disabled(!device.isConnected)
+            appSection
             connectionSection
         }
         .navigationTitle("Einstellungen")
         .navigationBarTitleDisplayMode(.inline)
+    }
 
+    @Environment(AppSettings.self) private var settings
+
+    private var appSection: some View {
+        @Bindable var settings = settings
+        return Section("App") {
+            NavigationLink {
+                PresetsView()
+            } label: {
+                LabeledContent("Presets", value: "\(settings.presets.count)")
+            }
+            Picker("Design", selection: $settings.theme) {
+                ForEach(AppTheme.allCases) { Text($0.label).tag($0) }
+            }
+            NavigationLink("Info & Diagnose") { InfoView() }
+        }
     }
 
     // MARK: Sections
@@ -151,5 +168,5 @@ struct SettingsView: View {
 #Preview {
     let device = CraftyDevice(transport: MockCraftyDevice())
     device.start()
-    return NavigationStack { SettingsView() }.environment(device)
+    return NavigationStack { SettingsView() }.environment(device).environment(AppSettings())
 }

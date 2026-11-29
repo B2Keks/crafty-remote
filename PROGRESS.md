@@ -9,7 +9,7 @@ Repo: https://github.com/B2Keks/crafty-remote (öffentlich)
 | M0 | ✅ fertig | Repo, `project.yml`, leere App, CI, `.ipa`-Artefakt |
 | M1 | ✅ fertig | `CraftyProtocol` + 21 Unit-Tests, BLE-Manager, Ist-/Zieltemperatur, Akku, Heizung an/aus |
 | M2 | ✅ fertig | Temperatur-Ring (Drag + Plus/Minus), Statusleiste, Haptik, Bereit-Anzeige, Fehlerzustände, Auto-Reconnect |
-| M3 | offen | |
+| M3 | ✅ fertig | Boost-Offset, LED, Vibration, Lade-LED, permanentes Bluetooth, Auto-Off, Gerät finden |
 | M4 | offen | |
 
 ## Entscheidungen
