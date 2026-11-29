@@ -27,6 +27,17 @@ struct HomeView: View {
             .sensoryFeedback(trigger: device.isReady) { old, new in
                 (new && !old) ? .success : nil
             }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("Einstellungen")
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 

@@ -94,24 +94,88 @@ final class CraftyDevice {
 
     func clearError() { lastError = nil }
 
+    // MARK: Device settings (M3)
+
+    /// Boost offset 1–99 °C, limited so that target + boost ≤ 210 °C. Boost itself can only be
+    /// activated with the device button; this only sets the offset.
+    func setBoostOffset(_ offset: Int) {
+        guard let target = targetTemperature, let clamped = CraftyProtocol.clampBoost(offset, target: target) else { return }
+        boostOffset = clamped
+        send(.setBoost(clamped, currentTarget: target), verify: .boostOffset)
+    }
+
+    /// Valid boost range for the current target, or nil if none (target 210 °C).
+    var boostRange: ClosedRange<Int>? {
+        guard let target = targetTemperature,
+              let upper = CraftyProtocol.clampBoost(CraftyProtocol.boostRange.upperBound, target: target) else { return nil }
+        return CraftyProtocol.boostRange.lowerBound...upper
+    }
+
+    func setLEDBrightness(_ value: Int) {
+        let clamped = CraftyProtocol.clampLED(value)
+        ledBrightness = clamped
+        send(.setLED(clamped), verify: .ledBrightness)
+    }
+
+    func setAutoOffTime(seconds: Int) {
+        let clamped = CraftyProtocol.clampAutoOff(seconds)
+        autoOffTime = clamped
+        send(.setAutoOff(seconds: clamped), verify: .autoOffTime)
+    }
+
+    func setVibration(_ enabled: Bool) { modifyProjectStatus2 { $0.settingVibration(enabled) } }
+    func setChargeLED(_ enabled: Bool) { modifyProjectStatus2 { $0.settingChargeLED(enabled) } }
+    func setPermanentBluetooth(_ enabled: Bool) { modifyProjectStatus2 { $0.settingPermanentBluetooth(enabled) } }
+    /// Device vibrates/flashes; the bit resets itself after ~30 s.
+    func findDevice() { modifyProjectStatus2 { $0.settingFindDevice() } }
+
     // MARK: Internals
 
     @ObservationIgnored private var writeChain: Task<Void, Never>?
 
-    /// Serializes all writes so multi-step commands never interleave.
-    private func send(_ command: CraftyCommand) {
+    /// Serializes all device operations so multi-step commands never interleave.
+    private func enqueue(_ operation: @escaping @MainActor (CraftyDevice) async throws -> Void) {
         guard isConnected else { lastError = TransportError.notConnected.localizedDescription; return }
         let previous = writeChain
         writeChain = Task { [weak self] in
             await previous?.value
             guard let self else { return }
             do {
-                for write in command.writes {
-                    try await self.transport.write(write)
-                }
+                try await operation(self)
             } catch {
                 self.lastError = error.localizedDescription
             }
+        }
+    }
+
+    /// Writes the command's clamped sequence; optionally reads one characteristic back to confirm.
+    private func send(_ command: CraftyCommand, verify: CraftyCharacteristic? = nil) {
+        enqueue { device in
+            for write in command.writes {
+                try await device.transport.write(write)
+            }
+            if let verify, let data = try? await device.transport.read(verify) {
+                device.apply(verify, data)
+            }
+        }
+    }
+
+    /// Read-modify-write on 0x1C3: always reads a fresh value first and changes only one bit.
+    /// If the fresh read fails, nothing is written.
+    private func modifyProjectStatus2(_ transform: @escaping (ProjectStatus2) -> UInt16) {
+        enqueue { device in
+            let data = try await device.transport.read(.projectStatus2)
+            guard let current = ProjectStatus2(data: data) else {
+                throw TransportError.failed("Projektstatus 2 konnte nicht gelesen werden. Nichts geschrieben.")
+            }
+            device.apply(.projectStatus2, data)
+            let newValue = transform(current)
+            guard newValue != current.raw else { return }
+            let command = CraftyCommand.writeProjectStatus2(newValue)
+            for write in command.writes {
+                try await device.transport.write(write)
+            }
+            device.apply(.projectStatus2, CraftyProtocol.encodeUInt16(newValue))
         }
     }
 
