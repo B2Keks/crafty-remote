@@ -2,24 +2,19 @@ import SwiftUI
 
 @main
 struct CraftyRemoteApp: App {
+    @State private var device: CraftyDevice
+
+    init() {
+        let useMock = ProcessInfo.processInfo.arguments.contains("-mock")
+        let transport: CraftyTransport = useMock ? MockCraftyDevice() : CraftyBLEManager()
+        _device = State(initialValue: CraftyDevice(transport: transport))
+    }
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            HomeView()
+                .environment(device)
+                .onAppear { device.start() }
         }
-    }
-}
-
-struct ContentView: View {
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "flame.fill")
-                .font(.system(size: 56))
-                .foregroundStyle(.tint)
-            Text("CraftyRemote")
-                .font(.system(.largeTitle, design: .rounded).bold())
-            Text("Pipeline steht. Bluetooth folgt in M1.")
-                .foregroundStyle(.secondary)
-        }
-        .padding()
     }
 }
